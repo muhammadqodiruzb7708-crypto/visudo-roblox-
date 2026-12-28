@@ -5,8 +5,9 @@ data class Token(val start: Int, val end: Int, val kind: Kind)
 
 object Luau {
     private val keywords = "and break continue do else elseif end export false for function if in local nil not or repeat return then true type until while".split(" ").toSet()
+    // Possessive quantifiers keep long strings from overflowing the stack.
     private val pattern = Regex(
-        """(--\[(=*)\[[\s\S]*?(?:]\2]|$)|--[^\n]*)|(\[(=*)\[[\s\S]*?(?:]\4]|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\\n])*`?)|([A-Za-z_]\w*)|(\d[\w.]*)"""
+        """(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|(\[(=*)\[[\s\S]*?(?:\]\4\]|$)|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"?|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'?|`[^`\\\n]*+(?:\\.[^`\\\n]*+)*+`?)|([A-Za-z_]\w*)|(\d[\w.]*)"""
     )
 
     fun tokens(code: String): List<Token> = pattern.findAll(code).mapNotNull { m ->
