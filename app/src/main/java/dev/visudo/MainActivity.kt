@@ -10,41 +10,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.*
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
-
-private val Night = Color(0xFF080B16)
-private val Ink = Color(0xFFE6E9F5)
-private val Muted = Color(0xFF8B93AD)
-private val Violet = Color(0xFFA78BFA)
-private val Cyan = Color(0xFF67E8F9)
-private val Shape = RoundedCornerShape(14.dp)
-private val Panel = Modifier
-    .background(Brush.verticalGradient(listOf(Color(0xCC1B2240), Color(0x99121729))), Shape)
-    .border(1.dp, Color(0x2EFFFFFF), Shape)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,42 +40,38 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Chip(label: String, modifier: Modifier = Modifier, color: Color = Ink, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = 44.dp).clickable(onClick = onClick).padding(horizontal = 12.dp), Alignment.Center) {
-        Text(label, color = color, fontSize = 13.sp, maxLines = 1)
-    }
-}
-
-@Composable
 private fun Shell(dir: File) {
     val context = LocalContext.current
     var screen by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf("") }
-    var files by remember {
-        mutableStateOf(Scripts.all(dir).ifEmpty { listOf(Scripts.create(dir, "-- Hello, VISUDO\nlocal answer = 42\n")) })
-    }
+    fun load() = Scripts.all(dir).ifEmpty { listOf(Scripts.create(dir)) }
+    var files by remember { mutableStateOf(load()) }
+    var revision by remember { mutableIntStateOf(0) }
     val file = files.firstOrNull { it.name == name } ?: files.first()
-    var value by remember(file) { mutableStateOf(TextFieldValue(file.readText())) }
+    var value by remember(file, revision) { mutableStateOf(TextFieldValue(file.readText())) }
     val histories = remember { mutableMapOf<String, History>() }
     fun history() = histories.getOrPut(file.name) { History() }
+    fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     fun open(next: File) {
         name = next.name
         screen = 1
     }
     fun add(text: String) {
         val added = Scripts.create(dir, text)
-        files = Scripts.all(dir)
+        files = load()
         open(added)
     }
     fun change(next: TextFieldValue) {
         val edited = next.text != value.text
+        if (edited) history().record(value.text)
         value = next
         if (edited) Scripts.save(file, next.text)
     }
     fun restore(text: String?) {
-        if (text != null) change(TextFieldValue(text, TextRange(text.length)))
+        if (text == null) return
+        value = TextFieldValue(text, TextRange(text.length))
+        Scripts.save(file, text)
     }
-    fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching {
@@ -126,56 +103,43 @@ private fun Shell(dir: File) {
             .systemBarsPadding().imePadding().padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("VISUDO", color = Violet, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 4.sp, modifier = Modifier.padding(horizontal = 8.dp))
-        Crossfade(screen, Modifier.weight(1f), label = "screen") { page ->
-            when (page) {
-                0 -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("＋ Yangi skript", Modifier.weight(1f).then(Panel), Cyan) { add("") }
-                        Chip("⤓ Import", Modifier.weight(1f).then(Panel), Violet) { importer.launch(arrayOf("*/*")) }
-                    }
-                    Text("Skriptlar: ${files.size}", color = Muted, fontSize = 12.sp)
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(files, key = { it.name }) { f ->
-                            Row(Modifier.fillMaxWidth().then(Panel).clickable { open(f) }.padding(14.dp), Arrangement.SpaceBetween) {
-                                Text(f.name, color = Ink)
-                                Text("${f.length()} B", color = Muted, fontSize = 12.sp)
-                            }
+        Text("VISUDO", color = Violet, fontWeight = FontWeight.Black, fontSize = 18.sp, letterSpacing = 4.sp)
+        Box(Modifier.weight(1f)) {
+            when (screen) {
+                0 -> HomeScreen(
+                    files,
+                    onNew = { add("") },
+                    onImport = { importer.launch(arrayOf("*/*")) },
+                    onOpen = { open(it) },
+                    onRename = { f, input ->
+                        val renamed = Scripts.rename(f, input)
+                        if (renamed == null) toast("Nom o‘zgarmadi: bo‘sh yoki band") else {
+                            histories.remove(f.name)
+                            if (f == file) name = renamed.name
+                            files = load()
                         }
+                    },
+                    onDuplicate = {
+                        Scripts.create(dir, it.readText())
+                        files = load()
+                    },
+                    onDelete = {
+                        it.delete()
+                        histories.remove(it.name)
+                        files = load()
+                        revision++
                     }
-                }
-                1 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth().then(Panel).horizontalScroll(rememberScrollState())) {
-                        files.forEach { f -> Chip(f.name, color = if (f == file) Violet else Muted) { open(f) } }
-                    }
-                    Row(Modifier.fillMaxWidth().then(Panel), Arrangement.SpaceEvenly) {
-                        Chip("↶ Undo") { restore(history().undo(value.text)) }
-                        Chip("↷ Redo") { restore(history().redo(value.text)) }
-                        Chip("⤓ Import") { importer.launch(arrayOf("*/*")) }
-                        Chip("⤒ Export") { exporter.launch(file.name) }
-                    }
-                    val code = TextStyle(color = Ink, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
-                    Row(Modifier.fillMaxSize().then(Panel).verticalScroll(rememberScrollState()).padding(10.dp)) {
-                        val lines = value.text.count { it == '\n' } + 1
-                        Text((1..lines).joinToString("\n"), style = code.copy(color = Muted, textAlign = TextAlign.End))
-                        Spacer(Modifier.width(10.dp))
-                        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                            BasicTextField(
-                                value,
-                                { next ->
-                                    if (next.text != value.text) history().record(value.text)
-                                    change(next)
-                                },
-                                modifier = Modifier.widthIn(min = 600.dp),
-                                textStyle = code,
-                                cursorBrush = SolidColor(Cyan),
-                                visualTransformation = Highlight
-                            )
-                        }
-                    }
-                }
+                )
+                1 -> EditorScreen(
+                    files, file, value,
+                    onChange = { change(it) },
+                    onOpen = { open(it) },
+                    onUndo = { restore(history().undo(value.text)) },
+                    onRedo = { restore(history().redo(value.text)) },
+                    onExport = { exporter.launch(file.name) }
+                )
                 else -> Column(Modifier.fillMaxWidth().then(Panel).padding(16.dp), Arrangement.spacedBy(8.dp)) {
-                    Text("VISUDO 0.2.0", color = Ink, fontWeight = FontWeight.Bold)
+                    Text("VISUDO 0.3.0", color = Ink, fontWeight = FontWeight.Bold)
                     Text("Mustaqil Luau muharriri. Kodni ishga tushirish hali qo‘shilmagan. Roblox client bilan bog‘lanmaydi.", color = Muted)
                 }
             }
@@ -186,18 +150,4 @@ private fun Shell(dir: File) {
             }
         }
     }
-}
-
-private val Highlight = VisualTransformation { text ->
-    val styled = AnnotatedString.Builder(text.text)
-    if (text.length <= 50_000) Luau.tokens(text.text).forEach {
-        val color = when (it.kind) {
-            Kind.KEYWORD -> Violet
-            Kind.STRING -> Cyan
-            Kind.COMMENT -> Muted
-            Kind.NUMBER -> Color(0xFFFBBF77)
-        }
-        styled.addStyle(SpanStyle(color = color), it.start, it.end)
-    }
-    TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
 }
